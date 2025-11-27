@@ -1,0 +1,137 @@
+services:
+  # ==========================================
+  # INFRASTRUKTUR UTAMA (SHARED)
+  # ==========================================
+  
+  # 1. Database (Postgres) - VERSI 18 SESUAI REQUEST
+  db:
+    image: postgres:18-alpine
+    restart: always
+    volumes:
+      - db_data:/var/lib/postgresql
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB} # Ini database default buat app utama
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 2. Redis (Cache & Queue)
+  redis:
+    image: redis:alpine
+    restart: always
+    volumes:
+      - redis_data:/data
+
+  # ==========================================
+  # APP 1: UTAMA / IT (PORT 3000)
+  # ==========================================
+  server:
+    image: twentycrm/twenty:latest
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      PG_DATABASE_URL: ${PG_DATABASE_URL} # Pake database default dari .env
+      SERVER_URL: ${SERVER_URL}
+      PORT: 3000
+      APP_SECRET: ${APP_SECRET}
+      ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET}
+      LOGIN_TOKEN_SECRET: ${LOGIN_TOKEN_SECRET}
+      REFRESH_TOKEN_SECRET: ${REFRESH_TOKEN_SECRET}
+      STORAGE_TYPE: ${STORAGE_TYPE}
+      STORAGE_LOCAL_PATH: ${STORAGE_LOCAL_PATH}
+      REDIS_URL: ${REDIS_URL} # Default biasanya redis://redis:6379/0
+      SIGN_IN_PREFILLED: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    volumes:
+      - server_storage:/app/.local-storage
+      - ./docker-data/uploads:/app/packages/twenty-server/uploads
+
+  worker:
+    image: twentycrm/twenty:latest
+    restart: always
+    command: [ "yarn", "worker:prod" ]
+    environment:
+      PG_DATABASE_URL: ${PG_DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      STORAGE_TYPE: ${STORAGE_TYPE}
+      STORAGE_LOCAL_PATH: ${STORAGE_LOCAL_PATH}
+      ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      server:
+        condition: service_started
+
+  # ==========================================
+  # APP 2: KETRING (PORT 3001)
+  # ==========================================
+  server-ketring:
+    image: twentycrm/twenty:latest
+    restart: always
+    ports:
+      - "3001:3000" # Map Port 3001 Luar -> 3000 Dalem
+    environment:
+      # MODIFIKASI: Kita construct URL database manual biar beda nama DB-nya
+      # Jadinya: postgres://user:pass@db:5432/twenty_ketring
+      PG_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/twenty_ketring
+      
+      # Ganti URL server buat ketring (misal pake port 3001 atau subdomain lain)
+      # Kalau di local pake localhost:3001, kalau di server ganti domain ketring
+      SERVER_URL: http://localhost:3001 
+      
+      PORT: 3000 # Port internal container tetep 3000
+      APP_SECRET: ${APP_SECRET} # Boleh sama atau bedain kalo mau secure
+      ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET}
+      LOGIN_TOKEN_SECRET: ${LOGIN_TOKEN_SECRET}
+      REFRESH_TOKEN_SECRET: ${REFRESH_TOKEN_SECRET}
+      STORAGE_TYPE: ${STORAGE_TYPE}
+      STORAGE_LOCAL_PATH: ${STORAGE_LOCAL_PATH}
+      
+      # MODIFIKASI: Pake Redis Database Index 1 biar gak tabrakan antrian job-nya
+      REDIS_URL: redis://redis:6379/1 
+      
+      SIGN_IN_PREFILLED: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    volumes:
+      - server_storage_ketring:/app/.local-storage # Volume beda!
+      - ./docker-data/uploads-ketring:/app/packages/twenty-server/uploads # Folder upload beda!
+
+  worker-ketring:
+    image: twentycrm/twenty:latest
+    restart: always
+    command: [ "yarn", "worker:prod" ]
+    environment:
+      # Samain persis kayak server-ketring di atas
+      PG_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/twenty_ketring
+      REDIS_URL: redis://redis:6379/1
+      STORAGE_TYPE: ${STORAGE_TYPE}
+      STORAGE_LOCAL_PATH: ${STORAGE_LOCAL_PATH}
+      ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      server-ketring: # Nunggu server ketring nyala
+        condition: service_started
+
+volumes:
+  db_data:
+  redis_data:
+  server_storage:
+  server_storage_ketring: # Volume baru buat ketring
