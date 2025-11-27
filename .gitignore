@@ -1,0 +1,22 @@
+# Environment variables
+.env
+
+# Docker
+docker-data/uploads/*
+
+# Dependencies
+node_modules/
+__pycache__/
+*.pyc
+*.log
+*.sqlite3
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

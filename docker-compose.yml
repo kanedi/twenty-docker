@@ -1,0 +1,74 @@
+services:
+  # 1. Database (Postgres)
+  db:
+    image: postgres:18-alpine
+    restart: always
+    volumes:
+      - db_data:/var/lib/postgresql
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 2. Redis (Cache & Queue)
+  redis:
+    image: redis:alpine
+    restart: always
+    volumes:
+      - redis_data:/data
+
+  # 3. Twenty Server (Backend + Frontend serving)
+  server:
+    image: twentycrm/twenty:latest
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      PG_DATABASE_URL: ${PG_DATABASE_URL}
+      SERVER_URL: ${SERVER_URL}
+      PORT: 3000
+      APP_SECRET: ${APP_SECRET}
+      ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET}
+      LOGIN_TOKEN_SECRET: ${LOGIN_TOKEN_SECRET}
+      REFRESH_TOKEN_SECRET: ${REFRESH_TOKEN_SECRET}
+      STORAGE_TYPE: ${STORAGE_TYPE}
+      STORAGE_LOCAL_PATH: ${STORAGE_LOCAL_PATH}
+      REDIS_URL: ${REDIS_URL}
+      SIGN_IN_PREFILLED: "true" # Biar gampang login awal
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    volumes:
+      - server_storage:/app/.local-storage
+      - ./docker-data/uploads:/app/packages/twenty-server/uploads # Mapping buat file upload aman
+
+  # 4. Twenty Worker (Buat background job kayak import data/email)
+  worker:
+    image: twentycrm/twenty:latest
+    restart: always
+    command: [ "yarn", "worker:prod" ] # Override command buat jadi worker
+    environment:
+      PG_DATABASE_URL: ${PG_DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      STORAGE_TYPE: ${STORAGE_TYPE}
+      STORAGE_LOCAL_PATH: ${STORAGE_LOCAL_PATH}
+      ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      server:
+        condition: service_started
+
+volumes:
+  db_data:
+  redis_data:
+  server_storage:
